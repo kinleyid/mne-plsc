@@ -93,7 +93,7 @@ def fit_mc(data,
            source_freqs=None,
            metadata_list=None,
            intercept=False,
-           effects='all',
+           effects=None,
            boot_stat=None,
            svd_method='lapack',
            random_state=None):
@@ -148,7 +148,10 @@ def fit_mc(data,
                        svd_method=svd_method,
                        random_state=random_state,
                        intercept=intercept)
-    model.fit(datamat, labels, stratify)
+    model.fit(data=datamat,
+              labels=labels,
+              stratify=stratify,
+              effects=effects)
     grouping = utils.get_grouping(labels)
     return MCPLSC(template, model, grouping)
 
