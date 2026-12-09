@@ -146,6 +146,7 @@ def boot_stat_barplot(df, boot_stat, grouping, with_ci=False, ax=None):
             ax = _pivot_and_plot(df, index='between', columns='within', ax=ax)
             ax.get_legend().set_title(None)
             ylim = ax.get_ylim()
+            # Make room for the legend
             ax.set_ylim((ylim[0], 1.5 * ylim[1]))
         else:
             yerr = np.array([df['stat'] - df['L_CI'], df['U_CI'] - df['stat']]) if with_ci else None
@@ -184,7 +185,7 @@ def channel_lineplot(x, ch_y, info, ax=None, xlabel=None, ylabel=None, ythresh=N
                        s=4)
     # Add space for sensor legend
     ylim = ax.get_ylim()
-    ax.set_ylim((ylim[0], 1.6*ylim[1]))
+    ax.set_ylim((ylim[0], 2*ylim[1]))
     # Show sensor legend
     from mne.viz.evoked import _get_pos_outlines, _plot_legend
     pos, outlines = _get_pos_outlines(
@@ -422,6 +423,8 @@ def plot_cluster_spatial(data, template, cluster, cluster_info, highlight, backe
         vlabel = '%s at peak %s' % (which, peak_dim)
     elif highlight == 'extent':
         vlabel = 'mean %s in cluster extent' % which
+    elif highlight == 'exact':
+        vlabel = 'mean %s in cluster' % which
     vlabel = vlabel.capitalize()
     # TODO: reorganize this function
     if template.space == 'source':
@@ -436,8 +439,13 @@ def plot_cluster_spatial(data, template, cluster, cluster_info, highlight, backe
         peak_idx = (slice(None),) + peak_coords
         # spatial_data = data[:, *peak_coords]
         spatial_data = data[peak_idx]
+    elif highlight == 'exact':
+        masked = np.nan * data
+        masked[cluster['mask']] = data[cluster['mask']]
+        spatial_data = np.nanmean(masked, axis=-1)
+        spatial_data[np.isnan(spatial_data)] = 0
     if template.space == 'sensor':
-        if highlight == 'extent':
+        if highlight in ('extent', 'exact'):
             # Highlight all sensors that are ever in the cluster
             spatial_highlight = cluster['mask'].sum(axis=-1) > 0
         elif highlight == 'peak':
@@ -445,10 +453,19 @@ def plot_cluster_spatial(data, template, cluster, cluster_info, highlight, backe
             spatial_highlight = np.array([False]*template.info['nchan'])
             spatial_highlight[cluster['peak_coords'][0]] = True
         from mne.viz import plot_topomap
+        if highlight == 'exact':
+            image_interp = 'nearest'
+            contours = 0
+        else:
+            # Defaults
+            image_interp = 'cubic'
+            contours = 6
         im, _ = plot_topomap(data=spatial_data,
                              pos=template.info,
                              axes=ax,
                              mask=spatial_highlight,
+                             image_interp=image_interp,
+                             contours=contours,
                              sphere='auto',
                              show=False)
         # Colorbar
@@ -505,7 +522,7 @@ def plot_cluster_butterfly(data, template, cluster, which, ythresh, highlight, a
         ylabel = 'Brain salience'
     elif which == 'z-scores':
         ylabel = 'Brain salience z score'
-    # Add highlighting first
+    # Add highlighting for extent first (so that it appears behind the lines)
     if highlight == 'extent':
         handle = plot_cluster_extent(xdata, cluster, ax)
     # Line plot with censor
@@ -516,7 +533,7 @@ def plot_cluster_butterfly(data, template, cluster, which, ythresh, highlight, a
                              xlabel=xlabel,
                              ylabel=ylabel,
                              ax=ax)
-    # Add peak after
+    # Add peak after (so that it appears in front of the lines)
     if highlight == 'peak':
         peak_t = xdata[cluster['peak_coords'][1]]
         ax.axvline(peak_t, c='k', ls=':')
@@ -525,7 +542,7 @@ def plot_cluster_butterfly(data, template, cluster, which, ythresh, highlight, a
                             c='white', edgecolors='black',
                             label='Cluster peak')
     # Annotate highlighting
-    if highlight != 'none':
+    if highlight != 'exact':
         ax.legend(handles=[handle])
     return f, ax
 
@@ -586,7 +603,7 @@ def plot_cluster_raster(data, template, cluster, highlight='peak', cmap='RdBu_r'
                             y=ydata[ypeak],
                             c='white', edgecolors='black',
                             label='Cluster peak')
-    if highlight != 'none':
+    if highlight != 'exact':
         ax.legend(handles=[handle],
                   loc='upper right')
     return f, ax
@@ -635,7 +652,7 @@ def plot_cluster_distribution(template, cluster, highlight, ax=None):
         ax.set_ylabel(spatial_label)
         if spatial_dim == 'chan':
             ax.set_ylim((0, template.info['nchan']))
-        if highlight != 'none':
+        if highlight != 'exact':
             ax.legend(handles=[handle])
     elif template.domain == 'time-freq':
         n_in_clust = cluster['mask'].sum(axis=0)
@@ -700,6 +717,7 @@ def _plot_marginal_brain_scores_1d(scores, margin, labels, template, grouping, a
             ax.set_xscale('log')
             if margin == 'freq':
                 add_freq_landmarks(ax.xaxis)
+    return f, ax
 
 def _plot_marginal_brain_scores_2d(scores, margin, labels, template, grouping, ax=None):
     df = labels.copy()

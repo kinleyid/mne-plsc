@@ -23,14 +23,14 @@ def fit_beh(data,
             svd_method='lapack',
             random_state=None):
     """
-    Fit behaviour PLS model.
+    Fit a behaviour PLS model.
 
     Parameters
     ----------
     data : MNE object or iterable of MNE objects
         The M/EEG data to analyze. For single-participant analysis, this should be an instance of one of MNE's data containers for epoched data (e.g., :class:`mne.Epochs`) and each observation will be a single trial. For group-level analysis, this should be an iterable of MNE data containers for averages over epochs (e.g., :class:`mne.Evoked`), and each observation will be a participant's average in a within-participants condition.
     obs_level : {'participant', 'within'/condition'/'cond', 'trial'}
-        String specifying the observation level, i.e., the granularity of each row in the data matrix.
+        String specifying the observation level, i.e., the granularity of each row in the data matrix. If the observation level is ``'trial'`` and data from multiple participants are provided, a within-subjects model is used.
     covariates : ``np.ndarray`` | ``pd.DataFrame``
         Array or dataframe containing covariates.
     between : array-like
@@ -322,8 +322,6 @@ class PLSC():
 
         """
         self.model.flip_signs(lv_idx)
-        if self.boot_stat_dist is not None:
-            self.boot_stat_dist[..., lv_idx] *= -1
     def permute(self, n_perm=5000, store_null_dist=True, n_jobs=1, print_prog=True):
         """
         Perform permutation testing to assess the significance of the latent variables. p values become available after running this method through the :attr:`model.pvals_` attribute.
@@ -357,7 +355,7 @@ class PLSC():
                                             n_jobs=n_jobs,
                                             print_prog=print_prog,
                                             return_null_dist=store_null_dist)
-    def bootstrap(self, n_boot=5000, confint_level=0.95, alignment_method='rotate-design-sals', store_boot_stat_dist=True, n_jobs=1, print_prog=True):
+    def bootstrap(self, n_boot=5000, confint_level=0.95, alignment_method='rotate-design-sals', return_dist='tabular-wide', n_jobs=1, print_prog=True):
         """
         Perform (stratified) bootstrap resampling to assess the reliability of the data saliences.
 
@@ -375,8 +373,14 @@ class PLSC():
             - ``'flip-design-sals'``: Find the set of sign flips that ensures the inner product of the recomputed and original design saliences are positive, then apply these sign flips to the recomputed data saliences.
             - ``'flip-data-sals'``: Find the set of sign flips that ensures the inner product of the recomputed and original data saliences are positive, then apply these sign flips to the recomputed data saliences.
             - ``'none'``: Perform no alignment.
-        return_boot_stat_dist : bool, optional
-            If ``True``, distribution of ``boot_stat`` from resampling is returned. This is the distribution used to compute quantile-based confidence intervals. Default is ``True``.
+        return_dist : str, optional
+            Specifies the format for returning the bootstrap distribution of ``boot_stat``. This is the distribution used to compute quantile-based confidence intervals. Options are:
+            
+            - ``'tabular-wide'`` (default): Returns a data frame in wide format, with a different column per condition/covariate and a different row per LV and resample.
+            - ``'tabular-long'``: Returns a data frame in long format with all values of ``boot_stat`` in a single column.
+            - ``'tabular-pivot'``: Returns the pivot table used to compute the wide format from the long format.
+            - ``'array'``: Returns an array of size (n. bootstrap resamples, n. design sals, n. LVs).
+            - ``'none'``: Do not return the distribution.
         n_jobs : int, optional
             Number of parallel jobs to deploy to compute permutations. -1 automatically deploys the maximum number of jobs. The default is 1.
         print_prog : bool, optional
@@ -392,12 +396,13 @@ class PLSC():
         >>> res.bootstrap(1000, n_jobs=-1)
         >>> print(res.model.boot_stat_ci[..., 0]) # Print CI of boot_stat for first LV
         """
-        self.boot_stat_dist = self.model.bootstrap(n_boot=n_boot,
-                                                   confint_level=confint_level,
-                                                   alignment_method=alignment_method,
-                                                   return_boot_stat_dist=store_boot_stat_dist,
-                                                   n_jobs=n_jobs,
-                                                   print_prog=print_prog)
+        out = self.model.bootstrap(n_boot=n_boot,
+                                   confint_level=confint_level,
+                                   alignment_method=alignment_method,
+                                   return_dist=return_dist,
+                                   n_jobs=n_jobs,
+                                   print_prog=print_prog)
+        return out
     def brain_sals_to_mne(self, lv_idx, which='saliences'):
         utils._check_str_arg('which', which,
                        ['saliences', 'z-scores'])
@@ -445,9 +450,9 @@ class PLSC():
                     freq_stc = class_constructor(data=curr_data, **kwargs)
                     out_obj.append(freq_stc)
         return out_obj
-    def add_source_info(self, src=None, mri=None, subjects_dir=None, freqs=None):
+    def set_source_info(self, src=None, mri=None, subjects_dir=None, freqs=None):
         """
-        Add information about source space for clustering and plotting.
+        Set information about the source space for clustering and plotting.
 
         Parameters
         ----------
@@ -477,14 +482,14 @@ class PLSC():
                 raise ValueError('Attempting to add frequencies, but data is time-domain')
             self.template.freqs = np.array(freqs)
             self.template.domain = 'freq'
-    def add_adjacency(self, all_space_adjacent='auto', montage_name=None, spatial_adjacency=None):
+    def set_adjacency(self, all_space_adjacent='auto', montage_name=None):
         """
-        Add adjacency matrix for clustering.
+        Set an adjacency matrix for clustering.
 
         Parameters
         ----------
         all_space_adjacent : bool, optional
-            Specifies whether all spatial locations (e.g. channels, vertices) should be treated as adjacent to each other for the purposes of clustering. This is useful when doing ERP analyses, where strong loadings at non-adjacent channels would be considered part of the same component. It can also be used to examine distributed patterns of (de)synchronization for frequency-domain analyses. The default is ``'auto'``, which is ``True`` for ERP analysis (inferred based on :attr:`template.datatype`) and ``False`` for all other analyses.
+            Specifies whether all spatial locations (e.g. channels, vertices) should be treated as adjacent to each other for the purposes of clustering. This is useful when doing ERP analyses, where suprathreshold brain saliences at non-adjacent channels would be considered part of the same component. It can also be used to examine distributed patterns of (de)synchronization for frequency-domain analyses. The default is ``'auto'``, which is ``True`` for ERP analysis (inferred based on :attr:`template.datatype`) and ``False`` for all other analyses.
         montage_name : str, optional
             Name of montage passed to ``mne.channels.read_ch_adjacency``. The default is ``None``, which uses ``mne.channels.find_ch_adjacency`` to get channel adjacency.
 
@@ -515,7 +520,7 @@ class PLSC():
                     spatial_adj, _ = read_ch_adjacency(montage_name)
         elif self.template.space == 'source':
             if self.template.src is None:
-                raise ValueError('Source space must be specified to compute spatial adjacency. See add_source_info()')
+                raise ValueError('Source space must be specified to compute spatial adjacency. See set_source_info()')
             # TODO: other options for surface source spaces
             if all_space_adjacent:
                 n_vert = sum(len(ss['vertno']) for ss in self.template.src)
@@ -547,7 +552,7 @@ class PLSC():
         from mne.stats.cluster_level import _find_clusters
         utils._check_str_arg('which', which, ('auto', 'saliences', 'z-scores'))
         if 'adjacency' not in dir(self.template):
-            raise ValueError('Adjacency must be added with .add_adjacency() before clustering can be done')
+            raise ValueError('Adjacency must be added with .set_adjacency() before clustering can be done')
         # Auto-determine which data to cluster
         if which == 'auto':
             if self.model._boot_done:
@@ -566,8 +571,10 @@ class PLSC():
         elif which == 'saliences':
             data = self.model.data_sals_
             if threshold is None:
-                # Average salience
-                threshold = np.mean
+                # Average salience?
+                # threshold = np.mean
+                # 90th percentile?
+                threshold = lambda x: np.quantile(x, 0.9)
         # Compute abs---ends up being used even for signed clustering
         absdata = np.abs(data)
         if callable(threshold):
@@ -578,7 +585,7 @@ class PLSC():
         try:
             len(threshold)
         except:
-            threshold = [threshold]*self.model.n_sv_
+            threshold = [threshold]*self.model.n_lv_
         
         if signed == 'auto':
             if self.template.domain == 'time':
@@ -595,7 +602,7 @@ class PLSC():
             print('Computing clusters for lv_idx %s...' % lv_idx)
             curr_thresh = threshold[lv_idx]
             print('Threshold: %s' % curr_thresh)
-            n_above_thresh = np.sum(absdata[:, lv_idx] > curr_thresh)
+            n_supra = np.sum(absdata[:, lv_idx] > curr_thresh)
             idxs, sums = _find_clusters(
                 data[:, lv_idx],
                 tail=0,
@@ -616,7 +623,7 @@ class PLSC():
                 'info': {
                     'which': which,
                     'threshold': curr_thresh,
-                    'n_above_thresh': n_above_thresh
+                    'n_supra': n_supra
                 },
                 'clusters': [{'idx': idx, 'peak_coords': peak_coords, 'peak_flat': peak_flat} for idx, (peak_coords, peak_flat) in zip(idxs, peaks)]
             })
@@ -734,7 +741,7 @@ class PLSC():
         if size_measure == 'absolute':
             sizes = abs_sizes
         elif size_measure == 'pct-strong':
-            sizes = 100*abs_sizes/cluster_set['info']['n_above_thresh']
+            sizes = 100*abs_sizes/cluster_set['info']['n_supra']
         elif size_measure == 'pct-total':
             sizes = 100*abs_sizes/self.template.size
         return sizes
@@ -758,7 +765,7 @@ class PLSC():
         if not self._clustering_done:
             raise ValueError('Clustering needs to be done first via the cluster() method.')
         if lv_idx is None:
-            lv_idx = list(range(self.model.n_sv_))
+            lv_idx = list(range(self.model.n_lv_))
         else:
             try:
                 len(lv_idx)
@@ -937,7 +944,7 @@ class PLSC():
                                                     ax=ax)
                 elif self.template.source_type == 'volume':
                     if self.template.src is None:
-                        print('Plotting raster image. To view a 4D image, add source info via the add_source_info() method')
+                        print('Plotting raster image. To view a 4D image, add source info via the set_source_info() method')
                         ydim, xdim = self.template.dimnames
                         f, ax = viz.plot_labeled_raster(template=self.template,
                                                         data=data,
@@ -1139,7 +1146,7 @@ class PLSC():
         return out
     def plot_cluster(self, lv_idx, cluster_idx, size_measure='pct-strong', highlight='peak', plot_type='auto'):
         """
-        Visualize both the spatial and non-spatial dimensions of a cluster of strong loadings. 
+        Visualize both the spatial and non-spatial dimensions of a cluster of suprathreshold brain saliences. 
 
         Parameters
         ----------
@@ -1165,7 +1172,7 @@ class PLSC():
         -------
         None
         """
-        utils._check_str_arg('highlight', highlight, ['peak', 'extent']) # Can't be none here, even though it can be non for the non-spatial plot
+        utils._check_str_arg('highlight', highlight, ['peak', 'extent', 'exact']) # Can't be none here, even though it can be non for the non-spatial plot
         if self.template.datatype == 'surf-stc':
             raise ValueError('Spatial and non-spatial cluster visualizations cannot be shown in the same figure. Call .plot_cluster_nonspatial() and .plot_cluster_spatial() separately.')
         else:
@@ -1216,7 +1223,7 @@ class PLSC():
         
         Notes
         -----
-        Three different size measures are exported: `cluster_size_abs` is the absolute size of the cluster, `cluster_size_ppn_total` is size as a proportion of total saliences per LV, and `cluster_size_ppn_strong` is size as a proportion of the number of "strong" saliences in the given LV.
+        Three different size measures are exported: `cluster_size_abs` is the absolute size of the cluster, `cluster_size_ppn_total` is size as a proportion of total saliences per LV, and `cluster_size_ppn_strong` is size as a proportion of the number of suprathreshold brain saliences in the given LV.
         """
         
         if not self._clustering_done:
@@ -1233,7 +1240,7 @@ class PLSC():
                 abs_size = len(cluster['idx'])
                 row['cluster_size_abs'] = abs_size 
                 row['cluster_size_ppn_total'] = abs_size / self.template.size
-                row['cluster_size_ppn_strong'] = abs_size / info['n_above_thresh']
+                row['cluster_size_ppn_strong'] = abs_size / info['n_supra']
                 # Get peak
                 peak_coords = cluster['peak_coords']
                 # Get spatial peak
