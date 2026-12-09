@@ -322,7 +322,7 @@ class PLSC():
 
         """
         self.model.flip_signs(lv_idx)
-    def permute(self, n_perm=5000, store_null_dist=True, n_jobs=1, print_prog=True):
+    def permute(self, n_perm=5000, return_dist='tabular-wide', n_jobs=1, print_prog=True):
         """
         Perform permutation testing to assess the significance of the latent variables. p values become available after running this method through the :attr:`model.pvals_` attribute.
 
@@ -351,10 +351,11 @@ class PLSC():
         >>> res.summary()
         >>> print(res.model.pvals_)
         """
-        self.null_dist = self.model.permute(n_perm=n_perm,
-                                            n_jobs=n_jobs,
-                                            print_prog=print_prog,
-                                            return_null_dist=store_null_dist)
+        out = self.model.permute(n_perm=n_perm,
+                                 n_jobs=n_jobs,
+                                 print_prog=print_prog,
+                                 return_dist=return_dist)
+        return out
     def bootstrap(self, n_boot=5000, confint_level=0.95, alignment_method='rotate-design-sals', return_dist='tabular-wide', n_jobs=1, print_prog=True):
         """
         Perform (stratified) bootstrap resampling to assess the reliability of the data saliences.
